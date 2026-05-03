@@ -4,6 +4,7 @@
 
 这个 Wiki 用来放 README 之外的详细说明，包括：
 - 项目背景
+- 学术与市场价值
 - 月报转 PPT 规则
 - 脱敏 / 还原完整流程
 - 占位符规范
@@ -11,8 +12,9 @@
 - 常见问题
 
 建议阅读顺序：
-1. [Quick Start](Quick-Start)
-2. [Word to PPT](Word-to-PPT)
-3. [Sanitize and Restore](Sanitize-and-Restore)
-4. [External AI Guide](External-AI-Guide)
-5. [FAQ](FAQ)
+1. [Project Background](Project-Background)
+2. [Quick Start](Quick-Start)
+3. [Word to PPT](Word-to-PPT)
+4. [Sanitize and Restore](Sanitize-and-Restore)
+5. [External AI Guide](External-AI-Guide)
+6. [FAQ](FAQ)
