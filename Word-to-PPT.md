@@ -31,13 +31,15 @@ flowchart LR
     A[Word 月报] --> B[解析标题 / 段落 / 章节 / OCR]
     B --> C[按 PPT 模板页标题选择素材]
     C --> D{是否启用模型}
-    D -->|是| E[Ollama 改写为汇报要点]
+    D -->|是| E[模型 API 改写为汇报要点]
     D -->|否| F[规则模式生成要点]
     E --> G[写入模板内容区]
     F --> G
     G --> H[表格指标填充 / 自动续页]
     H --> I[输出 PPT]
 ```
+
+月报转换的对象化入口是 `report_converter.services.report_converter.ReportConverter`；`report_converter.engine.convert` 提供稳定的函数式入口。
 
 程序会先解析 Word 月报，提取：
 
@@ -50,10 +52,16 @@ flowchart LR
 
 生成内容时：
 
-- 启用模型时，通过 Ollama 生成 PPT 汇报语言的要点。
+- 启用模型时，通过模型 API 生成 PPT 汇报语言的要点。
 - 模型失败或选择规则模式时，使用规则筛选和压缩原文要点。
 - 对过于泛化、缺少关键细节或接近原文复制的句子进行回退处理。
 - 对用印、专利申请、专利调查等指标进行规则提取和 OCR 补充。
+
+相关实现拆在：
+
+- `report_converter/drafting_parts/`：来源选择、指标提取、规则、文本清理和 LLM 调用。
+- `report_converter/ppt/`：内容区域、正式版式、分页、页面操作和表格填充。
+- `report_converter/models.py`：`ParsedReport`、`ReportSection`、`ReportParagraph` 等领域对象。
 
 ## 排版策略
 

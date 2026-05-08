@@ -7,7 +7,7 @@
 代码实现上，项目并不是直接把原始文件交给 AI，而是在本地完成以下步骤：
 
 1. 从 Word / PPT 中提取可见文本和 Office 包 XML 文本。
-2. 使用规则和本地 Ollama 模型识别敏感候选项。
+2. 使用规则和模型 API 识别敏感候选项。
 3. 在 GUI 中让用户审核、编辑、删除或手工补充映射。
 4. 将敏感词替换成稳定占位符，输出脱敏文档和映射 JSON。
 5. 生成可复制给外部 AI 的 Prompt，要求外部 AI 保留占位符。
@@ -48,19 +48,21 @@ flowchart LR
 
 ## 代码中的安全流程
 
-当前代码的安全流程主要由 `doc_sanitizer` 和 `gui_app` 两部分实现。
+安全流程主要由 `doc_sanitizer`、`gui_app` 和 `report_converter` 三部分实现。整体设计上，业务工作流入口和具体实现细节是分开的：上层负责组织扫描、脱敏、还原和转换流程，下层分别处理 Office 文档读写、占位符修复、Prompt 生成、PPT 排版等具体逻辑。
 
-`doc_sanitizer.document_io` 负责读取和写入 Office 文档。它支持 `.docx`、`.pptx`，也可以通过 LibreOffice 临时转换 `.doc`、`.ppt`。读取时不仅遍历 Word 段落、表格、页眉页脚和 PPT 文本框、表格、组合形状，还会扫描 Office 压缩包内部 XML 文本，尽量覆盖常规接口不容易读到的文本。
+`doc_sanitizer.services.document_sanitizer.DocumentSanitizer` 负责组织脱敏、扫描和还原工作流。`doc_sanitizer.engine` 提供 `scan_file`、`sanitize_file` 等稳定入口，并导出 `restore_file` 等还原函数，供 CLI、GUI 和测试调用。
+
+`doc_sanitizer.io` 负责 Office 文件读写、文本采集和替换。它支持 `.docx`、`.pptx`，也可以通过 LibreOffice 临时转换 `.doc`、`.ppt`。读取时不仅遍历 Word 段落、表格、页眉页脚和 PPT 文本框、表格、组合形状，还会扫描 Office 压缩包内部 XML 文本，尽量覆盖常规接口不容易读到的文本。
 
 `doc_sanitizer.patterns` 提供规则识别能力，覆盖公司、律所、人名、项目、案号、合同编号、客户、供应商、标题、金额、账号、邮箱、电话和代码等类别。
 
-`doc_sanitizer.llm_assist` 使用本地 Ollama 模型辅助识别。模型只接收从本地文档中选出的文本片段，并被要求输出严格 JSON。模型失败时，程序会回退到规则模式。
+`doc_sanitizer.llm_assist` 通过模型 API 辅助识别，默认可以连接本机 Ollama，也可以指向内网或其他兼容接口。模型只接收从文档中选出的文本片段，并被要求输出严格 JSON。模型失败时，程序会回退到规则模式。
 
-`gui_app.sanitize_tab` 提供人工审核界面。候选项不会立即写入文件，而是先进入映射表。用户可以启用、禁用、删除、搜索、双击编辑，也可以单条或批量补充敏感词。
+GUI 按功能页组织：`gui_app.sanitize` 提供映射审核界面和映射表操作，`gui_app.restore` 负责还原确认和未知占位符处理，`gui_app.prompt` 负责外部 AI Prompt，`gui_app.update` 负责版本检查和自更新。主窗口 `gui_app.app` 主要负责侧边栏导航、页面组装和应用生命周期。
 
-`doc_sanitizer.mapping` 生成结构化映射 JSON，保存 `placeholder -> original` 的关系，并记录类别、来源和启用状态。这个 JSON 是还原依据，本身属于敏感文件。
+`doc_sanitizer.mapping` 生成结构化映射 JSON，保存 `placeholder -> original` 的关系，并记录类别、来源和启用状态。代码内部使用 `MappingPayload` 和 `ReplacementItem` dataclass 表达映射数据，写入 JSON 或兼容旧调用时再转换为普通字典。
 
-`doc_sanitizer.fuzzy_mapping` 负责外部 AI 协作后的容错处理，包括占位符相似度判断、同一对象归组、Prompt 生成、坏占位符修复和未知占位符提示。
+`doc_sanitizer.placeholders` 负责外部 AI 协作后的容错处理，包括占位符解析、相似度评分、损坏占位符检测和修复。`doc_sanitizer.prompt_builder` 负责生成外部 Prompt 和内部审核说明。`doc_sanitizer.entity_matching` 负责判断多个占位符是否可能指向同一对象。
 
 ## 占位符机制
 
@@ -97,7 +99,7 @@ Prompt 会要求外部 AI：
 - 除非删除整句，否则保留句中的占位符。
 - 不输出、恢复或猜测原始敏感词。
 
-这部分对应代码中的 `build_external_ai_prompt_sections`。
+这部分对应代码中的 `doc_sanitizer.prompt_builder.build_external_ai_prompt_sections`。
 
 ## 还原与容错
 
@@ -116,24 +118,24 @@ Prompt 会要求外部 AI：
 
 除脱敏流程外，项目还包含 `月报转 PPT` 功能，由 `report_converter` 实现。
 
-该功能会读取 Word 月报，解析标题、段落、章节和图片 OCR 文本，再根据 PPT 模板页标题选择对应素材。生成 PPT 时，程序会保留模板标题和版式，只清理自己生成的 `AUTO_CONTENT_` / `AUTO_LAYOUT_` 内容并重新写入。
+该功能会读取 Word 月报，解析标题、段落、章节和图片 OCR 文本，再根据 PPT 模板页标题选择对应素材。`report_converter.services.report_converter.ReportConverter` 负责组织转换流程，`report_converter.engine.convert` 提供函数式入口。生成 PPT 时，程序会保留模板标题和版式，只清理自己生成的 `AUTO_CONTENT_` / `AUTO_LAYOUT_` 内容并重新写入。
 
 生成策略包括：
 
-- 使用 Ollama 将素材改写为正式汇报语言。
+- 通过模型 API 将素材改写为正式汇报语言。
 - 模型失败时回退规则模式。
 - 按模板页标题筛选素材，例如概述、合同、知识产权、诉讼仲裁、合规等。
 - 提取用印、专利申请、专利调查等指标并写入模板表格。
 - 内容放不下时自动新增续页。
 - 支持 classic 和 formal 两种排版模式，以及 formal_blue、corporate_gray、legal_red 等主题。
 
-这个功能与脱敏流程可以组合使用：先对内部月报脱敏，再借助外部 AI 或本地模型处理，最后按映射还原。
+这个功能与脱敏流程可以组合使用：先对内部月报脱敏，再借助外部 AI 或可访问的模型服务处理，最后按映射还原。
 
 ## 可延展方向
 
 这个项目的价值不只在于完成一次文档替换，更在于把“外部 AI 能力”和“内部信息边界”之间的操作流程固定下来。
 
-在实现上，程序没有把脱敏完全交给模型判断，而是采用规则识别、本地模型辅助和人工审核结合的方式。这种设计更接近真实办公环境：有些名称、简称、项目代号是否敏感，往往取决于业务背景，不能只靠通用模型一次性判断。
+在实现上，程序没有把脱敏完全交给模型判断，而是采用规则识别、模型辅助和人工审核结合的方式。这种设计更接近真实办公环境：有些名称、简称、项目代号是否敏感，往往取决于业务背景，不能只靠通用模型一次性判断。
 
 后续可以继续延展的方向包括：
 
